@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; worker-src 'self'; style-src 'self'; connect-src 'self'; img-src 'self' blob:; manifest-src 'self'; base-uri 'none'; form-action 'none'">
+<meta name="robots" content="noindex">
+<meta name="theme-color" content="#0b5c55">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Justificatifs">
+<title>Justificatifs</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icones/192.png">
+<link rel="apple-touch-icon" href="icones/180.png">
+<link rel="stylesheet" href="styles.css">
+</head>
+<body>
+<main id="vue"></main>
+<input type="file" id="photo" accept="image/*" capture="environment" hidden aria-label="Prendre une photo">
+<input type="file" id="galerie" accept="image/*" multiple hidden aria-label="Importer des images">
+<dialog id="dialogue"></dialog>
+<div id="attente" role="status" hidden></div>
+<div id="message" role="status" aria-live="polite"></div>
+<noscript>Cette application a besoin de JavaScript.</noscript>
+<script type="module" src="app.js"></script>
+</body>
+</html>
