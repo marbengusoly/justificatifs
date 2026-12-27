@@ -3,6 +3,7 @@ import * as db from './db.js';
 import { creerPDF } from './pdf.js';
 import { fusionner, maintenant, perime, empreinte } from './fusion.js';
 import { exporter, integrerLivre } from './livre.js';
+import { compatibles } from './exercices.js';
 
 const jour = d => { const t = new Date(d), n = x => String(x).padStart(2, '0'); return `${t.getFullYear()}-${n(t.getMonth() + 1)}-${n(t.getDate())}_${n(t.getHours())}h${n(t.getMinutes())}`; };
 export const nomFichier = d => `${jour(d.cree)}_${d.nom.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'justificatif'}_${d.id.slice(0, 4)}`;
@@ -36,8 +37,8 @@ export const magasin = change => ({
       const e = await empreinte(await contenuDe(d));
       await db.modifier(d.id, a => a.contenu === d.contenu ? { ...a, empreinte: e } : null);
     }
-    return (await db.tout('documents')).map(({ id, cree, nom, nomA, supprime, supprimeA, contenu, contenuA, type, fichier, empreinte: e, operation = null, operationA = '' }) =>
-      ({ id, cree, operation, operationA, nom, nomA, supprime, supprimeA, contenu, contenuA, type, fichier: type === 'application/pdf' && fichier === 'scan.pdf' ? nomFichier({ id, cree, nom }) + '.pdf' : fichier, empreinte: e }));
+    return (await db.tout('documents')).map(({ id, cree, nom, nomA, supprime, supprimeA, contenu, contenuA, type, fichier, empreinte: e, operation = null, operationA = '', exercice = null, exerciceA = '' }) =>
+      ({ id, cree, operation, operationA, exercice, exerciceA, nom, nomA, supprime, supprimeA, contenu, contenuA, type, fichier: type === 'application/pdf' && fichier === 'scan.pdf' ? nomFichier({ id, cree, nom }) + '.pdf' : fichier, empreinte: e }));
   },
   livre: () => exporter(db, false),
   async integrer(fiches, livre = null) {
@@ -45,7 +46,7 @@ export const magasin = change => ({
     await db.ecrire(s => {
       integrerLivre(s, livre, true, () => {});
       s.documents.getAll().onsuccess = e => {
-        const ici = new Map(e.target.result.map(d => [d.id, d])), connus = new Set(e.target.result.filter(d => !d.supprime && d.empreinte).map(d => d.empreinte));
+        const ici = new Map(e.target.result.map(d => [d.id, d])), connus = e.target.result.filter(d => !d.supprime && d.empreinte);
         for (const f of fiches) {
           let d = ici.get(f.id);
           if (d) {
@@ -56,7 +57,7 @@ export const magasin = change => ({
             if (n) { d = n; s.documents.put(d); }
           }
           // Le même fichier, déjà déposé à la main sur le PC : le PC reprend notre identifiant.
-          else if (f.supprime || connus.has(f.empreinte)) continue;
+          else if (f.supprime || connus.some(d => d.empreinte === f.empreinte && compatibles(d.exercice, f.exercice))) continue;
           else { d = { ...f, pages: [], vignette: null, contenuLocal: null, partage: maintenant() }; s.documents.put(d); }
           if (!d.supprime && d.contenuLocal !== d.contenu) besoin.push({ id: d.id, contenu: d.contenu });
         }

@@ -88,3 +88,4 @@ dialog{max-height:86vh;overflow:auto}
 .zone .carte h2{margin-top:0;color:inherit}
 .zone .deux{gap:16px}
 #message button{min-height:40px;margin-left:12px;background:none;color:#fff;border-color:#ffffff80}
+.exercices button{min-height:60px;font-weight:600;font-size:18px}

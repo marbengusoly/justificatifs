@@ -3,6 +3,7 @@
 // (categorieA, noteA, nonRequisA, a) : le plus récent l'emporte. Sans date, c'est la valeur du PC.
 import { CATEGORIES, cle, classeur } from './categories.js';
 import { maintenant } from './fusion.js';
+import { CLE, lireExercices } from './exercices.js';
 
 const CHAMPS = ['categorie', 'note', 'nonRequis'];
 // Toujours après la date connue, même si l'horloge de cet appareil retarde.
@@ -11,13 +12,14 @@ const poser = (o, champ, v) => ({ ...o, [champ]: v, [champ + 'A']: suivant(o[cha
 const relire = (s, id, f) => { s.get(id).onsuccess = e => { if (e.target.result) s.put(f(e.target.result)); }; };
 
 export const modifierLignes = (db, ids, champ, v) => db.ecrire(s => ids.forEach(id => relire(s.operations, id, o => poser(o, champ, v))));
-// Le choix est mémorisé pour ce libellé, y compris dans les prochains relevés. seulement() le limite à cette ligne.
-export async function choisirCategorie(db, o, id) {
-  const regle = 'regle:' + cle(o);
+// Le choix est mémorisé pour ce libellé dans cet exercice, y compris dans les prochains relevés. seulement() le limite à cette ligne.
+// Les choix faits avant les exercices (« regle: » sans exercice) servent tant qu'un exercice n'a pas le sien.
+export async function choisirCategorie(db, o, id, exercice = null) {
+  const ancienne = 'regle:' + cle(o), regle = exercice ? `regle:${exercice}:${cle(o)}` : ancienne;
   let avant;
   await db.ecrire(s => {
     relire(s.operations, o.id, a => poser(a, 'categorie', null));
-    s.reglages.get(regle).onsuccess = e => { avant = e.target.result; s.reglages.put({ id: regle, categorie: id, a: suivant(avant?.a) }); };
+    s.reglages.get(ancienne).onsuccess = a => { s.reglages.get(regle).onsuccess = e => { avant = e.target.result || a.target.result; s.reglages.put({ id: regle, categorie: id, a: suivant(avant?.a) }); }; };
   });
   return { seulement: () => db.ecrire(s => {
     relire(s.operations, o.id, a => poser(a, 'categorie', id));
@@ -32,8 +34,16 @@ export async function creerCategorie(db, categories, nom, sens) {
 }
 export function classement(releves, reglages) {
   const categories = [...CATEGORIES, ...reglages.filter(r => r.id.startsWith('cat:'))].sort((a, b) => a.sens.localeCompare(b.sens));
-  return { categories, categorieDe: classeur({ categories, titulaires: [...new Set(releves.map(r => r.titulaire).filter(Boolean))],
-    regles: new Map(reglages.filter(r => r.id.startsWith('regle:')).map(r => [r.id.slice(6), r.categorie])) }) };
+  const ex = lireExercices(reglages), parExercice = new Map(), regles = reglages.filter(r => r.id.startsWith('regle:'));
+  const propre = r => r.id.match(/^regle:([^+:-][^:]*):([^]*)$/);
+  // Chaque exercice a ses titulaires et ses choix : un loyer versé à sa propre SCI n'est pas un virement personnel.
+  const pour = e => classeur({ categories, titulaires: [...new Set(releves.filter(r => ex.deCompte(r.compte) === e).map(r => r.titulaire).filter(Boolean))],
+    regles: new Map([...regles.filter(r => !propre(r)).map(r => [r.id.slice(6), r.categorie]), ...regles.map(r => [propre(r), r.categorie]).filter(([p]) => p?.[1] === e).map(([p, c]) => [p[2], c])]) });
+  return { categories, categorieDe: o => {
+    const e = ex.deCompte(o.compte);
+    if (!parExercice.has(e)) parExercice.set(e, pour(e));
+    return parExercice.get(e)(o);
+  } };
 }
 export const trier = operations => operations.sort((a, b) => a.date.localeCompare(b.date) || a.compte.localeCompare(b.compte) || a.ordre - b.ordre);
 // Les relevés LCL sont à cheval sur deux mois : vrai si un jour du mois n'est couvert par aucun relevé.
@@ -61,8 +71,10 @@ const partage = r => /^(cat|regle):/.test(r.id);
 // complet : vrai pour le PC, qui envoie toutes les lignes. Le téléphone n'envoie que ce qui a été modifié.
 export async function exporter(db, complet) {
   const [releves, operations, reglages] = await Promise.all(['releves', 'operations', 'reglages'].map(db.tout));
+  const ex = lireExercices(reglages);
   return {
     complet,
+    ...(complet ? { exercices: ex.liste.map(({ id, nom }) => ({ id, nom })), comptes: Object.entries(ex.comptes) } : {}),
     releves: complet ? releves.map(({ id, compte, titulaire = null, debut, fin }) => ({ id, compte, titulaire, debut, fin })) : [],
     operations: complet ? operations.map(o => ({ id: o.id, compte: o.compte, date: o.date, libelle: o.libelle, montant: o.montant, details: o.details, ordre: o.ordre, ...choix(o) }))
       : operations.filter(edite).map(o => ({ id: o.id, ...choix(o) })),
@@ -79,6 +91,7 @@ const reglageValide = r => texte(r?.id, 600) && date(r.a) && (r.id.startsWith('c
 export function livreValide(l) {
   if (!l) return null; // ancienne version sur l'autre appareil
   if (![l.releves, l.operations, l.reglages].every(Array.isArray) || !l.releves.every(releveValide) || !l.reglages.every(reglageValide)
+    || (l.exercices !== undefined && !(Array.isArray(l.exercices) && l.exercices.length && l.exercices.every(e => texte(e?.id, 40) && texte(e.nom, 40)) && Array.isArray(l.comptes) && l.comptes.every(c => Array.isArray(c) && texte(c[0], 60) && texte(c[1], 40))))
     || !l.operations.every(o => choixValide(o) && (!l.complet || ligneValide(o)))) throw new Error('Les lignes reçues ne sont pas lisibles.');
   return l;
 }
@@ -92,7 +105,7 @@ function fusionnerChoix(mien, sien, autorite) {
   }
   return r;
 }
-// À appeler dans une transaction. suite(lignes connues, changé) reçoit l'ensemble des identifiants de lignes.
+// À appeler dans une transaction. suite(lignes connues, changé) reçoit les lignes, par identifiant.
 export function integrerLivre(s, livre, telephone, suite) {
   s.operations.getAll().onsuccess = e => {
     const ici = new Map(e.target.result.map(o => [o.id, o])), l = livre || { releves: [], operations: [], reglages: [] };
@@ -101,6 +114,7 @@ export function integrerLivre(s, livre, telephone, suite) {
     if (autorite) {
       const venues = new Set(l.operations.map(o => o.id));
       for (const id of ici.keys()) if (!venues.has(id)) { s.operations.delete(id); ici.delete(id); }
+      if (l.exercices) s.reglages.put({ id: CLE, liste: l.exercices.map(({ id, nom }) => ({ id, nom })), comptes: Object.fromEntries(l.comptes) });
       s.releves.clear(); l.releves.forEach(({ id, compte, titulaire, debut, fin }) => s.releves.put({ id, compte, titulaire, debut, fin }));
     }
     for (const o of l.operations) {
@@ -117,13 +131,13 @@ export function integrerLivre(s, livre, telephone, suite) {
         const m = miens.get(x.id);
         if (!m || x.a > (m.a ?? '') || (autorite && x.a === (m.a ?? ''))) { s.reglages.put(reglage(x)); if (!autorite) change = true; }
       }
-      suite(new Set(ici.keys()), change);
+      suite(ici, change);
     };
   };
 }
 // Un téléphone qui n'est plus relié ne garde pas les lignes du compte.
 export const oublierLignes = db => db.ecrire(s => {
   s.operations.clear(); s.releves.clear();
-  s.reglages.getAll().onsuccess = e => e.target.result.filter(partage).forEach(r => s.reglages.delete(r.id));
+  s.reglages.getAll().onsuccess = e => e.target.result.filter(r => partage(r) || r.id === CLE).forEach(r => s.reglages.delete(r.id));
   s.documents.getAll().onsuccess = e => e.target.result.filter(d => d.operation || d.operationA).forEach(({ operation, operationA, ...d }) => s.documents.put(d));
 });

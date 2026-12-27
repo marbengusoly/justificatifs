@@ -1,15 +1,16 @@
 // Règles communes au téléphone et au PC. Aucune dépendance.
-// Fiche échangée : { id, cree, nom, nomA, supprime, supprimeA, contenu, contenuA, type, fichier, empreinte }.
+// Fiche échangée : { id, cree, nom, nomA, supprime, supprimeA, contenu, contenuA, type, fichier, empreinte, exercice, exerciceA }.
 // Chaque champ porte la date de sa dernière modification (…A) : la plus récente l'emporte, champ par champ.
 export const maintenant = () => new Date().toISOString();
-const GROUPES = [['nomA', 'nom'], ['supprimeA', 'supprime'], ['contenuA', 'contenu', 'type', 'fichier', 'empreinte']];
+const GROUPES = [['nomA', 'nom'], ['supprimeA', 'supprime'], ['contenuA', 'contenu', 'type', 'fichier', 'empreinte'], ['exerciceA', 'exercice']];
 
 // Renvoie la fiche fusionnée, ou null si « sien » n'apporte rien. L'ordre des appareils ne change pas le résultat.
 export function fusionner(mien, sien) {
   let r = null;
   for (const [date, ...champs] of GROUPES) {
+    if (!sien[date]) continue; // exercice : absent avec une version plus ancienne, ou jamais choisi
     const egal = sien[date] === mien[date], plus = String(sien[champs[0]]) > String(mien[champs[0]]);
-    if (sien[date] > mien[date] || (egal && plus)) { r ??= { ...mien }; for (const c of [date, ...champs]) r[c] = sien[c]; }
+    if (sien[date] > (mien[date] ?? '') || (egal && plus)) { r ??= { ...mien }; for (const c of [date, ...champs]) r[c] = sien[c]; }
   }
   return r;
 }
@@ -20,6 +21,7 @@ export const ficheValide = f => !!f && typeof f === 'object' && texte(f.id, 60) 
   && typeof f.supprime === 'boolean' && date(f.supprimeA) && texte(f.contenu, 80) && date(f.contenuA) && texte(f.type, 100) && texte(f.fichier, 300)
   && (f.empreinte === null || /^[0-9a-f]{64}$/.test(f.empreinte))
   // Ligne du compte associée : absente avec une version plus ancienne.
+  && (f.exercice === undefined || ((f.exercice === null || texte(f.exercice, 40)) && (f.exerciceA === '' || date(f.exerciceA))))
   && (f.operation === undefined || ((f.operation === null || texte(f.operation, 200)) && (f.operationA === '' || date(f.operationA))));
 
 export const JOURS_CORBEILLE = 30;

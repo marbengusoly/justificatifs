@@ -5,7 +5,7 @@ import { maintenant } from './fusion.js';
 import { brancher, lireCode, phrase } from './liaison.js';
 import { $, h, pluriel } from './ui.js';
 import { oublierLignes } from './livre.js';
-import { chargerLignes, avecLignes, ligne, texteLigne, lier, ecrans } from './lignes.js';
+import { chargerLignes, avecLignes, ligne, texteLigne, lier, ranger, exs, ecrans } from './lignes.js';
 
 const id = () => crypto.randomUUID();
 const jour = d => new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
@@ -13,7 +13,8 @@ const mois = d => { const s = new Date(d).toLocaleDateString('fr-FR', { month: '
 
 let code = null; // code du PC relié
 let pret = false; // vrai une fois le stockage ouvert
-let docs = [], corbeille = [], pages = new Map(), filtre = 'tous', recherche = '', selection = null, urls = [];
+// filtreEx : exercice affiché dans la liste, « ? » pour les documents à ranger
+let docs = [], corbeille = [], pages = new Map(), filtre = 'tous', filtreEx = '', recherche = '', selection = null, urls = [];
 const image = (octets, props) => { const u = URL.createObjectURL(new Blob([octets], { type: 'image/jpeg' })); urls.push(u); return h('img', { src: u, ...props }); };
 
 let minuterie;
@@ -74,9 +75,18 @@ addEventListener('hashchange', () => { if (pret) afficher(); });
 const retour = (vers, titre) => h('header', {}, h('button', { className: 'lien', onclick: () => aller(vers) }, '‹ Retour'), h('h1', {}, titre));
 
 // ---------- Prise de photo ----------
-let cible = null, pourLigne = null; // document à compléter, sinon nouveau document, associé à cette ligne si elle est donnée
-const prendre = (doc, operation) => { cible = doc || null; pourLigne = operation || null; $('photo').click(); };
-const importer = doc => { cible = doc || null; pourLigne = null; $('galerie').click(); };
+let cible = null, pourLigne = null, pourExercice = null; // document à compléter, sinon nouveau document, avec sa ligne si elle est donnée et son exercice
+const prendre = (doc, operation, exercice) => { cible = doc || null; pourLigne = operation || null; pourExercice = exercice || null; $('photo').click(); };
+// Nouveau document : l'exercice est demandé d'abord. L'appui sur sa réponse ouvre directement l'appareil photo.
+function nouveau(champ, titre) {
+  const ouvrir = id => { cible = null; pourLigne = null; pourExercice = id; $(champ).click(); };
+  if (exs.liste.length === 1) return ouvrir(exs.liste[0].id);
+  const d = $('dialogue'), fermer = () => { d.close(); d.replaceChildren(); };
+  d.oncancel = null;
+  d.replaceChildren(h('h2', {}, titre), h('div', { className: 'corps exercices' }, exs.liste.map(e => h('button', { onclick: () => { ouvrir(e.id); fermer(); } }, e.nom))),
+    h('div', { className: 'pied' }, h('button', { onclick: fermer }, 'Annuler')));
+  d.showModal();
+}
 const ajouter = tenter(async fichiers => {
   if (!fichiers.length) return;
   let doc = cible, derniere;
@@ -86,7 +96,7 @@ const ajouter = tenter(async fichiers => {
     const reglages = { coins: detecterCoins(pixels(reduire(c, 400))) || PLEIN, filtre: 'document', rotation: 0 };
     const p = await produire(original, reglages), pid = id();
     const cree = maintenant();
-    doc = doc ? { ...await db.un('documents', doc.id), pages: [...doc.pages, pid], ...contenuNeuf() } : { id: id(), nom: '', nomA: cree, cree, supprime: false, supprimeA: cree, pages: [pid], ...contenuNeuf(), ...(pourLigne ? { operation: pourLigne, operationA: cree } : {}) };
+    doc = doc ? { ...await db.un('documents', doc.id), pages: [...doc.pages, pid], ...contenuNeuf() } : { id: id(), nom: '', nomA: cree, cree, supprime: false, supprimeA: cree, pages: [pid], ...contenuNeuf(), ...(pourLigne ? { operation: pourLigne, operationA: cree } : {}), ...(pourExercice ? { exercice: pourExercice, exerciceA: cree } : {}) };
     // Enregistré avant tout réglage : une photo prise n'est jamais perdue.
     await db.ecrire(s => {
       s.documents.put(doc);
@@ -205,6 +215,7 @@ function ecranDocument(doc) {
   $('vue').replaceChildren(...[retour('/', nomDe(doc)),
     h('p', { className: 'aide' }, `${jour(doc.cree)} · ${taille(doc)}${doc.partage ? ` · envoyé le ${jour(doc.partage)}` : ''}`),
     h('label', {}, 'Nom du document', nom),
+    exerciceDuDocument(doc),
     avecLignes() ? ligneDuDocument(doc) : null,
     doc.pages.length ? null : h('div', { className: 'fichier' }, miniature(doc, `Aperçu de ${nomDe(doc)}`), h('p', { className: 'aide' }, 'Fichier venu du PC. Partagez-le pour l’ouvrir en entier.')),
     h('ol', { className: 'pages' }, doc.pages.map((p, i) => h('li', {},
@@ -220,6 +231,15 @@ function ecranDocument(doc) {
     h('div', { className: 'barre' }, ...(doc.pages.length ? [boutonPartage([doc], 'jpg', 'En photos'), boutonPartage([doc], 'pdf', 'Partager en PDF', true)] : [boutonPartage([doc], 'pdf', 'Partager', true)]))].filter(Boolean));
 }
 
+function exerciceDuDocument(doc) {
+  const sien = exs.deDoc(doc);
+  const s = h('select', { className: sien ? '' : 'a-classer', onchange: tenter(async () => {
+    const avait = ligne(doc.operation);
+    await ranger(doc.id, s.value); await afficher();
+    dire(`Rangé dans « ${exs.nom(exs.deDoc(docs.find(d => d.id === doc.id)))} ».${avait ? ' Le document n’est plus associé à son ancienne ligne.' : ''}`);
+  }) }, sien ? null : h('option', { value: '' }, 'À choisir'), exs.liste.map(e => h('option', { value: e.id, selected: e.id === sien }, e.nom)));
+  return h('label', {}, 'Exercice', s);
+}
 function ligneDuDocument(doc) {
   const o = ligne(doc.operation);
   return h('div', { className: 'associee' }, h('p', {}, h('small', {}, 'Ligne du compte'), h('span', {}, o ? texteLigne(o) : 'Aucune ligne associée')),
@@ -234,7 +254,7 @@ const onglets = actif => code || avecLignes() ? h('nav', { className: 'choix', '
   h('button', { 'aria-current': r === actif ? 'page' : 'false', onclick: () => { if (r !== actif) aller(r); } }, t))) : null;
 function ecranCompte(chemin, titre, remplir) {
   const zone = h('div', { className: 'zone' });
-  $('vue').replaceChildren(...[h('header', {}, h('h1', {}, titre)), onglets(chemin), ligneSynchro(), zone].filter(Boolean));
+  $('vue').replaceChildren(...[h('header', {}, h('h1', {}, titre)), onglets(chemin), ligneSynchro(), vues.choixExercice(), zone].filter(Boolean));
   remplir(zone);
 }
 
@@ -251,10 +271,14 @@ function installer() {
     invitation ? h('button', { onclick: tenter(async () => { await invitation.prompt(); invitation = null; await afficher(); }) }, 'Installer') : null);
 }
 function ecranListe() {
+  const dansEx = d => !filtreEx || (exs.deDoc(d) || '?') === filtreEx;
+  if (filtreEx && filtreEx !== '?' && !exs.connu(filtreEx)) filtreEx = '';
+  const menuEx = exs.liste.length > 1 ? h('select', { 'aria-label': 'Exercice affiché', onchange: e => { filtreEx = e.target.value; if (selection) selection = new Set(); ecranListe(); } },
+    [['', 'Tous les exercices'], ...exs.liste.map(e => [e.id, e.nom]), ...(filtreEx === '?' || docs.some(d => !exs.deDoc(d)) ? [['?', 'À ranger']] : [])].map(([v, t]) => h('option', { value: v, selected: v === filtreEx }, t))) : null;
   const filtres = h('div', { className: 'choix', role: 'group', 'aria-label': 'Afficher' }, [['tous', 'Tous'], ['a', 'À envoyer'], ['p', 'Envoyés']].map(([v, t]) =>
-    h('button', { 'aria-pressed': String(filtre === v), onclick: () => { filtre = v; ecranListe(); } }, `${t} (${docs.filter(d => v === 'tous' || !!d.partage === (v === 'p')).length})`)));
+    h('button', { 'aria-pressed': String(filtre === v), onclick: () => { filtre = v; ecranListe(); } }, `${t} (${docs.filter(d => dansEx(d) && (v === 'tous' || !!d.partage === (v === 'p'))).length})`)));
   const zone = h('div', {}), barre = h('div', { className: 'barre' });
-  const visibles = () => docs.filter(d => (filtre === 'tous' || !!d.partage === (filtre === 'p')) && nomDe(d).toLowerCase().includes(recherche.toLowerCase()));
+  const visibles = () => docs.filter(d => dansEx(d) && (filtre === 'tous' || !!d.partage === (filtre === 'p')) && nomDe(d).toLowerCase().includes(recherche.toLowerCase()));
   function liste() {
     const v = visibles(), groupes = new Map();
     v.forEach(d => groupes.set(mois(d.cree), [...(groupes.get(mois(d.cree)) || []), d]));
@@ -264,17 +288,17 @@ function ecranListe() {
         if (!selection) return aller(`/doc/${d.id}`);
         if (choisi) selection.delete(d.id); else selection.add(d.id);
         liste(); actions();
-      } }, miniature(d, ''), h('span', { className: 'titre' }, h('strong', {}, nomDe(d)), h('small', {}, `${taille(d)} · ${d.partage ? 'envoyé' : 'à envoyer'}`)), selection ? h('i', { className: 'coche' }, choisi ? '✓' : '') : null));
+      } }, miniature(d, ''), h('span', { className: 'titre' }, h('strong', {}, nomDe(d)), h('small', {}, `${exs.nom(exs.deDoc(d))} · ${taille(d)} · ${d.partage ? 'envoyé' : 'à envoyer'}`)), selection ? h('i', { className: 'coche' }, choisi ? '✓' : '') : null));
     })))), ...(v.length ? [] : [h('p', { className: 'rien' }, docs.length ? 'Aucun document ici.' : 'Photographiez un ticket ou une facture : la feuille est recadrée, puis rangée ici.')]));
   }
   function actions() {
-    if (!selection) return barre.replaceChildren(h('button', { onclick: () => importer() }, 'Importer'), h('button', { className: 'principal', onclick: () => prendre() }, 'Scanner'));
+    if (!selection) return barre.replaceChildren(h('button', { onclick: () => nouveau('galerie', 'Importer pour quel exercice ?') }, 'Importer'), h('button', { className: 'principal', onclick: () => nouveau('photo', 'Scanner pour quel exercice ?') }, 'Scanner'));
     const l = docs.filter(d => selection.has(d.id));
     barre.replaceChildren(h('button', { className: 'danger', disabled: !l.length, onclick: tenter(() => supprimer(l)) }, 'Supprimer'), boutonPartage(l, 'jpg', 'Photos'), boutonPartage(l, 'pdf', 'PDF', true));
   }
   $('vue').replaceChildren(...[
     h('header', {}, h('h1', {}, selection ? 'Choisir des documents' : 'Mes justificatifs'), docs.length ? h('button', { className: 'lien', onclick: () => { selection = selection ? null : new Set(visibles().filter(d => !d.partage).map(d => d.id)); ecranListe(); } }, selection ? 'Terminer' : 'Sélectionner') : null),
-    installer(), selection ? null : onglets('/'), selection ? null : ligneSynchro(), docs.length ? filtres : null,
+    installer(), selection ? null : onglets('/'), selection ? null : ligneSynchro(), docs.length ? menuEx : null, docs.length ? filtres : null,
     docs.length > 5 ? h('input', { type: 'search', placeholder: 'Rechercher un nom', 'aria-label': 'Rechercher', value: recherche, oninput: e => { recherche = e.target.value; liste(); } }) : null,
     zone, !selection && corbeille.length ? h('button', { className: 'lien', onclick: () => aller('/corbeille') }, `Corbeille (${corbeille.length})`) : null, barre].filter(Boolean));
   liste(); actions();
