@@ -1,3 +1,4 @@
+// Ne pas nommer ce fichier « analyse » : les bloqueurs de publicité le prennent pour un traqueur.
 // Repère montants, dates et mots dans le texte d'un justificatif. Fonctions pures.
 export const simplifier = s => s.normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase();
 // « C.A.R.P. » devient « CARP » ; tout le reste est séparé en mots.

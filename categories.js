@@ -1,6 +1,6 @@
 // Catégories et classement automatique. Fonctions pures.
 // Ordre de priorité : choix sur la ligne, choix mémorisé pour ce libellé, règles ci-dessous.
-import { mots, libelleNet } from './analyse.js';
+import { mots, libelleNet } from './lecture.js';
 
 export const CATEGORIES = [
   ['achats', 'Achats et fournitures', 'depense'],
