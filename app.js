@@ -1,6 +1,8 @@
 import * as db from './db.js';
 import { PLEIN, detecterCoins, convexe, lirePhoto, pixels, reduire, versJpeg, produire } from './image.js';
-import { creerPDF } from './pdf.js';
+import { magasin, preparer, contenuNeuf, contenuDe, present, nomFichier, extension } from './magasin.js';
+import { maintenant } from './fusion.js';
+import { brancher, lireCode, phrase } from './liaison.js';
 
 const $ = id => document.getElementById(id);
 function h(balise, props = {}, ...enfants) {
@@ -17,7 +19,7 @@ const jour = d => new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', mont
 const mois = d => { const s = new Date(d).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }); return s[0].toUpperCase() + s.slice(1); };
 
 let pret = false; // vrai une fois le stockage ouvert
-let docs = [], pages = new Map(), filtre = 'tous', recherche = '', selection = null, urls = [];
+let docs = [], corbeille = [], pages = new Map(), filtre = 'tous', recherche = '', selection = null, urls = [];
 const image = (octets, props) => { const u = URL.createObjectURL(new Blob([octets], { type: 'image/jpeg' })); urls.push(u); return h('img', { src: u, ...props }); };
 
 let minuterie;
@@ -40,7 +42,8 @@ function confirmer(titre, texte, action) {
 
 async function charger() {
   const [d, p] = await Promise.all([db.tout('documents'), db.tout('pages')]);
-  docs = d.sort((a, b) => b.cree.localeCompare(a.cree)); pages = new Map(p.map(x => [x.id, x]));
+  d.sort((a, b) => b.cree.localeCompare(a.cree));
+  docs = d.filter(x => !x.supprime && present(x)); corbeille = d.filter(x => x.supprime && present(x)); pages = new Map(p.map(x => [x.id, x]));
 }
 
 // ---------- Navigation : l'adresse suit l'écran, le bouton Retour d'Android fonctionne ----------
@@ -51,7 +54,7 @@ const afficher = tenter(async () => {
   const [, ecran, cle] = location.hash.slice(1).split('/');
   if (ecran !== '' && ecran !== undefined) selection = null;
   const doc = ecran === 'doc' && docs.find(d => d.id === cle), page = ecran === 'page' && pages.get(cle);
-  if (page) await ecranPage(page); else if (doc) ecranDocument(doc); else ecranListe();
+  if (page) await ecranPage(page); else if (doc) ecranDocument(doc); else if (ecran === 'pc') ecranPC(); else if (ecran === 'corbeille') ecranCorbeille(); else ecranListe();
   scrollTo(0, 0);
 });
 addEventListener('hashchange', () => { if (pret) afficher(); });
@@ -69,7 +72,8 @@ const ajouter = tenter(async fichiers => {
     const c = await lirePhoto(f, 2600), original = await versJpeg(c, 0.9);
     const reglages = { coins: detecterCoins(pixels(reduire(c, 400))) || PLEIN, filtre: 'document', rotation: 0 };
     const p = await produire(original, reglages), pid = id();
-    doc = doc ? { ...doc, pages: [...doc.pages, pid], partage: null } : { id: id(), nom: '', cree: new Date().toISOString(), pages: [pid], partage: null };
+    const cree = maintenant();
+    doc = doc ? { ...await db.un('documents', doc.id), pages: [...doc.pages, pid], ...contenuNeuf() } : { id: id(), nom: '', nomA: cree, cree, supprime: false, supprimeA: cree, pages: [pid], ...contenuNeuf() };
     // Enregistré avant tout réglage : une photo prise n'est jamais perdue.
     await db.ecrire(s => {
       s.documents.put(doc);
@@ -120,29 +124,27 @@ async function ecranPage(page) {
     h('div', { className: 'barre' }, h('button', { className: 'principal', onclick: tenter(async () => {
       await patienter('Enregistrement…');
       const p = await produire(original, { coins, filtre: mode, rotation });
-      const doc = docs.find(d => d.id === page.document);
       await db.ecrire(s => {
         s.pages.put({ ...page, coins, filtre: mode, rotation, vignette: p.vignette, largeur: p.largeur, hauteur: p.hauteur });
         s.images.put({ id: page.id, original, jpeg: p.jpeg });
-        if (doc?.partage) s.documents.put({ ...doc, partage: null });
       });
+      await db.modifier(page.document, d => ({ ...d, ...contenuNeuf() }));
       aller(`/doc/${page.document}`, true);
     }) }, 'Valider')));
 }
 
 // ---------- Partage ----------
 const nomDe = d => d.nom || 'Justificatif du ' + jour(d.cree);
-const nomFichier = d => {
-  const t = new Date(d.cree), n = x => String(x).padStart(2, '0');
-  const nom = d.nom.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'justificatif';
-  return `${t.getFullYear()}-${n(t.getMonth() + 1)}-${n(t.getDate())}_${n(t.getHours())}h${n(t.getMinutes())}_${nom}_${d.id.slice(0, 4)}`;
-};
 async function fichiersPour(liste, format) {
   const sortie = [];
   for (const d of liste) {
+    if (!d.pages.length || format === 'pdf') { // déjà un fichier, ou pages réunies en PDF
+      const octets = await contenuDe(d), type = d.type || 'application/octet-stream', ext = d.pages.length ? 'pdf' : extension(d);
+      sortie.push(() => new File([octets], nomFichier(d) + '.' + ext, { type }));
+      continue;
+    }
     const p = await Promise.all(d.pages.map(async i => ({ ...pages.get(i), jpeg: (await db.un('images', i)).jpeg })));
-    if (format === 'pdf') { const pdf = creerPDF(p); sortie.push(() => new File([pdf], nomFichier(d) + '.pdf', { type: 'application/pdf' })); }
-    else p.forEach((x, i) => sortie.push(() => new File([x.jpeg], `${nomFichier(d)}${p.length > 1 ? '_p' + (i + 1) : ''}.jpg`, { type: 'image/jpeg' })));
+    p.forEach((x, i) => sortie.push(() => new File([x.jpeg], `${nomFichier(d)}${p.length > 1 ? '_p' + (i + 1) : ''}.jpg`, { type: 'image/jpeg' })));
   }
   return sortie;
 }
@@ -151,7 +153,7 @@ const LOT = 10; // au-delà, certains téléphones refusent le partage
 function boutonPartage(liste, format, texte, principal) {
   const lots = [];
   if (format === 'pdf') for (let i = 0; i < liste.length; i += LOT) lots.push(liste.slice(i, i + LOT));
-  else { let lot = [], n = 0; for (const d of liste) { if (n && n + d.pages.length > LOT) { lots.push(lot); lot = []; n = 0; } lot.push(d); n += d.pages.length; } if (lot.length) lots.push(lot); }
+  else { let lot = [], n = 0; for (const d of liste) { const q = d.pages.length || 1; if (n && n + q > LOT) { lots.push(lot); lot = []; n = 0; } lot.push(d); n += q; } if (lot.length) lots.push(lot); }
   const lot = lots[0] || [];
   const b = h('button', { className: principal ? 'principal' : '', disabled: true }, lots.length > 1 ? `${texte} (${lot.length} sur ${liste.length})` : texte);
   let prets; // fonctions : le nom du fichier est celui saisi au moment de l'appui
@@ -166,28 +168,31 @@ function boutonPartage(liste, format, texte, principal) {
       dire('Partage indisponible ici : fichiers téléchargés.');
     }
     const quand = new Date().toISOString();
-    await db.ecrire(s => lot.forEach(d => s.documents.put({ ...d, partage: quand })));
+    for (const d of lot) await db.modifier(d.id, a => ({ ...a, partage: quand }));
     if (selection) { lot.forEach(d => selection.delete(d.id)); if (!selection.size) selection = null; }
     await afficher();
   });
   return b;
 }
 const supprimer = async (liste, vers) => {
-  if (!await confirmer(liste.length > 1 ? `Supprimer ${liste.length} documents ?` : 'Supprimer ce document ?', 'Les images seront effacées de l’application. Cette action est définitive.', 'Supprimer')) return;
-  await db.ecrire(s => liste.forEach(d => { s.documents.delete(d.id); d.pages.forEach(p => { s.pages.delete(p); s.images.delete(p); }); }));
+  if (!await confirmer(liste.length > 1 ? `Supprimer ${liste.length} documents ?` : 'Supprimer ce document ?', 'Vous pourrez le récupérer dans la corbeille pendant 30 jours. La suppression passera aussi sur le PC à la prochaine synchronisation.', 'Supprimer')) return;
+  for (const d of liste) await db.modifier(d.id, a => ({ ...a, supprime: true, supprimeA: maintenant() }));
   selection = null;
   if (vers) aller(vers, true); else await afficher();
 };
 
 // ---------- Écran d'un document ----------
+const taille = d => d.pages.length ? pluriel(d.pages.length, 'page') : extension(d).toUpperCase();
+const miniature = (d, alt) => { const v = d.pages.length ? pages.get(d.pages[0]).vignette : d.vignette; return v ? image(v, { alt }) : h('span', { className: 'sans-image', role: 'img', 'aria-label': alt || 'Sans aperçu' }, extension(d).toUpperCase()); };
 function ecranDocument(doc) {
   const nom = h('input', { type: 'text', value: doc.nom, placeholder: 'Ex. : pharmacie, repas, facture labo', maxLength: 60, onchange: tenter(async () => {
-    doc.nom = nom.value.trim(); document.querySelector('h1').textContent = nomDe(doc); await db.ecrire(s => s.documents.put(doc));
+    doc.nom = nom.value.trim(); document.querySelector('h1').textContent = nomDe(doc); await db.modifier(doc.id, d => ({ ...d, nom: doc.nom, nomA: maintenant() }));
   }) });
-  const deplacer = (i, s) => tenter(async () => { const p = [...doc.pages]; [p[i], p[i + s]] = [p[i + s], p[i]]; await db.ecrire(m => m.documents.put({ ...doc, pages: p })); await afficher(); });
-  $('vue').replaceChildren(retour('/', nomDe(doc)),
-    h('p', { className: 'aide' }, `${jour(doc.cree)} · ${pluriel(doc.pages.length, 'page')}${doc.partage ? ` · partagé le ${jour(doc.partage)}` : ''}`),
+  const deplacer = (i, s) => tenter(async () => { const p = [...doc.pages]; [p[i], p[i + s]] = [p[i + s], p[i]]; await db.modifier(doc.id, d => ({ ...d, pages: p, ...contenuNeuf() })); await afficher(); });
+  $('vue').replaceChildren(...[retour('/', nomDe(doc)),
+    h('p', { className: 'aide' }, `${jour(doc.cree)} · ${taille(doc)}${doc.partage ? ` · envoyé le ${jour(doc.partage)}` : ''}`),
     h('label', {}, 'Nom du document', nom),
+    doc.pages.length ? null : h('div', { className: 'fichier' }, miniature(doc, `Aperçu de ${nomDe(doc)}`), h('p', { className: 'aide' }, 'Fichier venu du PC. Partagez-le pour l’ouvrir en entier.')),
     h('ol', { className: 'pages' }, doc.pages.map((p, i) => h('li', {},
       h('button', { className: 'vignette', 'aria-label': `Régler la page ${i + 1}`, onclick: () => aller(`/page/${p}`) }, image(pages.get(p).vignette, { alt: `Page ${i + 1}` })),
       h('div', { className: 'ligne' },
@@ -195,10 +200,10 @@ function ecranDocument(doc) {
         i < doc.pages.length - 1 ? h('button', { 'aria-label': `Reculer la page ${i + 1}`, onclick: deplacer(i, 1) }, '→') : null,
         doc.pages.length > 1 ? h('button', { className: 'danger', onclick: tenter(async () => {
           if (!await confirmer(`Supprimer la page ${i + 1} ?`, 'Cette action est définitive.', 'Supprimer')) return;
-          await db.ecrire(s => { s.documents.put({ ...doc, pages: doc.pages.filter(x => x !== p) }); s.pages.delete(p); s.images.delete(p); }); await afficher();
+          await db.modifier(doc.id, d => ({ ...d, pages: d.pages.filter(x => x !== p), ...contenuNeuf() }), s => { s.pages.delete(p); s.images.delete(p); }); await afficher();
         }) }, 'Supprimer') : null)))),
-    h('div', { className: 'ligne' }, h('button', { onclick: () => prendre(doc) }, 'Ajouter une page'), h('button', { className: 'danger', onclick: tenter(() => supprimer([doc], '/')) }, 'Supprimer le document')),
-    h('div', { className: 'barre' }, boutonPartage([doc], 'jpg', 'En photos'), boutonPartage([doc], 'pdf', 'Partager en PDF', true)));
+    h('div', { className: 'ligne' }, doc.pages.length ? h('button', { onclick: () => prendre(doc) }, 'Ajouter une page') : null, h('button', { className: 'danger', onclick: tenter(() => supprimer([doc], '/')) }, 'Supprimer le document')),
+    h('div', { className: 'barre' }, ...(doc.pages.length ? [boutonPartage([doc], 'jpg', 'En photos'), boutonPartage([doc], 'pdf', 'Partager en PDF', true)] : [boutonPartage([doc], 'pdf', 'Partager', true)]))].filter(Boolean));
 }
 
 // ---------- Liste ----------
@@ -214,7 +219,7 @@ function installer() {
     invitation ? h('button', { onclick: tenter(async () => { await invitation.prompt(); invitation = null; await afficher(); }) }, 'Installer') : null);
 }
 function ecranListe() {
-  const filtres = h('div', { className: 'choix', role: 'group', 'aria-label': 'Afficher' }, [['tous', 'Tous'], ['a', 'À partager'], ['p', 'Partagés']].map(([v, t]) =>
+  const filtres = h('div', { className: 'choix', role: 'group', 'aria-label': 'Afficher' }, [['tous', 'Tous'], ['a', 'À envoyer'], ['p', 'Envoyés']].map(([v, t]) =>
     h('button', { 'aria-pressed': String(filtre === v), onclick: () => { filtre = v; ecranListe(); } }, `${t} (${docs.filter(d => v === 'tous' || !!d.partage === (v === 'p')).length})`)));
   const zone = h('div', {}), barre = h('div', { className: 'barre' });
   const visibles = () => docs.filter(d => (filtre === 'tous' || !!d.partage === (filtre === 'p')) && nomDe(d).toLowerCase().includes(recherche.toLowerCase()));
@@ -227,7 +232,7 @@ function ecranListe() {
         if (!selection) return aller(`/doc/${d.id}`);
         if (choisi) selection.delete(d.id); else selection.add(d.id);
         liste(); actions();
-      } }, image(pages.get(d.pages[0]).vignette, { alt: '' }), h('span', {}, h('strong', {}, nomDe(d)), h('small', {}, `${pluriel(d.pages.length, 'page')} · ${d.partage ? 'partagé' : 'à partager'}`)), selection ? h('i', { className: 'coche' }, choisi ? '✓' : '') : null));
+      } }, miniature(d, ''), h('span', { className: 'titre' }, h('strong', {}, nomDe(d)), h('small', {}, `${taille(d)} · ${d.partage ? 'envoyé' : 'à envoyer'}`)), selection ? h('i', { className: 'coche' }, choisi ? '✓' : '') : null));
     })))), ...(v.length ? [] : [h('p', { className: 'rien' }, docs.length ? 'Aucun document ici.' : 'Photographiez un ticket ou une facture : la feuille est recadrée, puis rangée ici.')]));
   }
   function actions() {
@@ -237,12 +242,69 @@ function ecranListe() {
   }
   $('vue').replaceChildren(...[
     h('header', {}, h('h1', {}, selection ? 'Choisir des documents' : 'Mes justificatifs'), docs.length ? h('button', { className: 'lien', onclick: () => { selection = selection ? null : new Set(visibles().filter(d => !d.partage).map(d => d.id)); ecranListe(); } }, selection ? 'Terminer' : 'Sélectionner') : null),
-    installer(), docs.length ? filtres : null,
+    installer(), selection ? null : ligneSynchro(), docs.length ? filtres : null,
     docs.length > 5 ? h('input', { type: 'search', placeholder: 'Rechercher un nom', 'aria-label': 'Rechercher', value: recherche, oninput: e => { recherche = e.target.value; liste(); } }) : null,
-    zone, barre].filter(Boolean));
+    zone, !selection && corbeille.length ? h('button', { className: 'lien', onclick: () => aller('/corbeille') }, `Corbeille (${corbeille.length})`) : null, barre].filter(Boolean));
   liste(); actions();
 }
 
+// ---------- Liaison avec le PC ----------
+let code = null, liaison = null, etat = null, occupe = false;
+const rafraichir = async () => { await charger(); const e = location.hash.slice(1); if (!e || e === '/' || e === '/corbeille') { if (!selection && document.activeElement?.type !== 'search') await afficher(); } };
+function dit(e) { etat = e; occupe = ['recherche', 'transfert'].includes(e.phase); for (const p of document.querySelectorAll('.etat-pc')) p.textContent = phrase(e); for (const b of document.querySelectorAll('.b-synchro')) b.disabled = occupe; }
+async function relier() {
+  await liaison?.quitter(); liaison = null; etat = null;
+  code = (await db.un('reglages', 'liaison'))?.code || null;
+  if (code) liaison = await brancher(code, magasin(rafraichir), dit);
+}
+const lancer = tenter(async () => {
+  if (!liaison) await relier();
+  const veille = await navigator.wakeLock?.request('screen').catch(() => null); // l'écran reste allumé pendant l'envoi
+  try { await liaison.synchroniser(); } finally { veille?.release(); }
+});
+const boutonSynchro = () => h('button', { className: 'b-synchro', disabled: occupe, onclick: lancer }, 'Synchroniser');
+const texteEtat = () => h('p', { className: 'aide etat-pc', role: 'status' }, etat ? phrase(etat) : '');
+function ligneSynchro() {
+  if (!code) return h('button', { onclick: () => aller('/pc') }, 'Relier à mon PC');
+  return h('div', { className: 'synchro' }, boutonSynchro(), texteEtat(), h('button', { className: 'lien', onclick: () => aller('/pc') }, 'Réglages'));
+}
+async function associer(c) {
+  if (!c) throw new Error('Code non reconnu. Vérifiez les 26 caractères affichés sur le PC.');
+  await db.ecrire(s => s.reglages.put({ id: 'liaison', code: c }));
+  await relier(); aller('/', true); lancer();
+}
+$('qr').onchange = tenter(async e => {
+  const f = e.target.files[0]; e.target.value = '';
+  if (!f) return;
+  await patienter('Lecture du code…');
+  if (!self.jsQR) await import('./vendor/jsQR.js');
+  for (const max of [900, 1600, 500]) {
+    const p = pixels(await lirePhoto(f, max)), r = self.jsQR(p.data, p.width, p.height), c = r && lireCode(r.data);
+    if (c) return associer(c);
+  }
+  throw new Error('Code non trouvé sur la photo. Rapprochez-vous de l’écran du PC et recommencez.');
+});
+function ecranPC() {
+  const champ = h('input', { type: 'text', autocomplete: 'off', autocapitalize: 'characters', spellcheck: false, placeholder: '26 caractères' });
+  $('vue').replaceChildren(...(code ? [retour('/', 'Mon PC'), texteEtat(), boutonSynchro(),
+    h('p', { className: 'aide' }, 'Ouvrez le logiciel sur le PC et restez sur le même Wi-Fi. Les documents passent directement d’un appareil à l’autre.'),
+    h('button', { className: 'danger', onclick: tenter(async () => {
+      if (!await confirmer('Ne plus relier ce téléphone ?', 'Les documents restent sur les deux appareils, mais ne se synchroniseront plus.', 'Ne plus relier')) return;
+      await db.ecrire(s => s.reglages.delete('liaison')); await relier(); aller('/', true);
+    }) }, 'Ne plus relier')]
+    : [retour('/', 'Relier à mon PC'),
+      h('p', {}, 'Sur le PC, ouvrez le logiciel et cliquez sur « Téléphone ». Un code carré s’affiche.'),
+      h('button', { className: 'principal', onclick: () => $('qr').click() }, 'Photographier le code'),
+      h('label', {}, 'Ou recopiez le code écrit dessous', champ),
+      h('button', { onclick: tenter(() => associer(lireCode(champ.value))) }, 'Relier')]));
+}
+function ecranCorbeille() {
+  $('vue').replaceChildren(retour('/', 'Corbeille'), h('p', { className: 'aide' }, 'Les documents sont effacés 30 jours après leur suppression.'),
+    h('ul', { className: 'documents' }, corbeille.map(d => h('li', { className: 'document' }, miniature(d, ''), h('span', { className: 'titre' }, h('strong', {}, nomDe(d)), h('small', {}, `supprimé le ${jour(d.supprimeA)}`)),
+      h('button', { onclick: tenter(async () => { await db.modifier(d.id, a => ({ ...a, supprime: false, supprimeA: maintenant() })); await afficher(); }) }, 'Récupérer')))));
+}
+
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => console.error(e));
-try { await db.ouvrir(); pret = true; await afficher(); }
+try { await db.ouvrir(); await preparer(); pret = true; code = (await db.un('reglages', 'liaison'))?.code || null; await afficher(); }
 catch (e) { console.error(e); $('vue').replaceChildren(h('p', { className: 'rien' }, 'Le stockage du téléphone est inaccessible. Quittez la navigation privée, puis rouvrez l’application.')); }
+if (code) relier().catch(e => console.error(e)); // sans réseau, le reste de l'application fonctionne
