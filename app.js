@@ -3,67 +3,80 @@ import { PLEIN, detecterCoins, convexe, lirePhoto, pixels, reduire, versJpeg, pr
 import { magasin, preparer, contenuNeuf, contenuDe, present, nomFichier, extension } from './magasin.js';
 import { maintenant } from './fusion.js';
 import { brancher, lireCode, phrase } from './liaison.js';
+import { $, h, pluriel } from './ui.js';
+import { oublierLignes } from './livre.js';
+import { chargerLignes, avecLignes, ligne, texteLigne, lier, ecrans } from './lignes.js';
 
-const $ = id => document.getElementById(id);
-function h(balise, props = {}, ...enfants) {
-  const e = document.createElement(balise);
-  for (const [k, v] of Object.entries(props)) {
-    if (k.startsWith('on')) e.addEventListener(k.slice(2), v); else if (k in e) e[k] = v; else e.setAttribute(k, v);
-  }
-  e.append(...enfants.flat(Infinity).filter(n => n !== null && n !== undefined && n !== false));
-  return e;
-}
-const pluriel = (n, s) => `${n} ${s}${n > 1 ? 's' : ''}`;
 const id = () => crypto.randomUUID();
 const jour = d => new Date(d).toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' });
 const mois = d => { const s = new Date(d).toLocaleDateString('fr-FR', { month: 'long', year: 'numeric' }); return s[0].toUpperCase() + s.slice(1); };
 
+let code = null; // code du PC relié
 let pret = false; // vrai une fois le stockage ouvert
 let docs = [], corbeille = [], pages = new Map(), filtre = 'tous', recherche = '', selection = null, urls = [];
 const image = (octets, props) => { const u = URL.createObjectURL(new Blob([octets], { type: 'image/jpeg' })); urls.push(u); return h('img', { src: u, ...props }); };
 
 let minuterie;
-function dire(t) { clearTimeout(minuterie); $('message').textContent = t; minuterie = setTimeout(() => { $('message').textContent = ''; }, 5000); }
+function dire(t, action) {
+  clearTimeout(minuterie);
+  $('message').replaceChildren(...[t, action && h('button', { onclick: () => { $('message').textContent = ''; action[1](); } }, action[0])].filter(Boolean));
+  minuterie = setTimeout(() => { $('message').textContent = ''; }, action ? 12000 : 5000);
+}
 const tenter = f => async (...a) => {
   try { return await f(...a); }
   catch (e) { console.error(e); dire(e.name === 'QuotaExceededError' ? 'Il n’y a plus assez de place sur le téléphone.' : e.message || 'Une erreur est survenue.'); }
   finally { $('attente').hidden = true; }
 };
 const patienter = t => { $('attente').textContent = t; $('attente').hidden = false; return new Promise(r => setTimeout(r, 30)); };
-function confirmer(titre, texte, action) {
+function dialogue(titre, corps, boutons) {
   const d = $('dialogue');
   return new Promise(ok => {
     const finir = v => { d.close(); ok(v); };
     d.oncancel = e => { e.preventDefault(); finir(false); };
-    d.replaceChildren(h('h2', {}, titre), h('p', {}, texte), h('div', { className: 'pied' }, h('button', { onclick: () => finir(false) }, 'Annuler'), h('button', { className: 'danger', onclick: () => finir(true) }, action)));
+    d.replaceChildren(h('h2', {}, titre), h('div', { className: 'corps' }, corps), h('div', { className: 'pied' }, boutons.map(([t, v, classe = '']) => h('button', { className: classe, onclick: () => finir(v) }, t))));
     d.showModal();
   });
 }
+const confirmer = (titre, texte, action) => dialogue(titre, h('p', {}, texte), [['Annuler', false], [action, true, 'danger']]);
 
 async function charger() {
   const [d, p] = await Promise.all([db.tout('documents'), db.tout('pages')]);
   d.sort((a, b) => b.cree.localeCompare(a.cree));
   docs = d.filter(x => !x.supprime && present(x)); corbeille = d.filter(x => x.supprime && present(x)); pages = new Map(p.map(x => [x.id, x]));
+  await chargerLignes(d.filter(x => !x.supprime));
 }
 
 // ---------- Navigation : l'adresse suit l'écran, le bouton Retour d'Android fonctionne ----------
 const aller = (r, remplacer) => { if (remplacer) { history.replaceState(null, '', '#' + r); afficher(); } else location.hash = r; };
+// Revenir à une liste la retrouve au même endroit.
+let route = null;
+const positions = new Map();
+history.scrollRestoration = 'manual';
 const afficher = tenter(async () => {
+  if (route !== null) positions.set(route, scrollY);
+  const memeEcran = route === location.hash;
+  route = location.hash;
   await charger();
   urls.forEach(URL.revokeObjectURL); urls = [];
   const [, ecran, cle] = location.hash.slice(1).split('/');
   if (ecran !== '' && ecran !== undefined) selection = null;
-  const doc = ecran === 'doc' && docs.find(d => d.id === cle), page = ecran === 'page' && pages.get(cle);
-  if (page) await ecranPage(page); else if (doc) ecranDocument(doc); else if (ecran === 'pc') ecranPC(); else if (ecran === 'corbeille') ecranCorbeille(); else ecranListe();
-  scrollTo(0, 0);
+  const doc = (ecran === 'doc' || ecran === 'associer') && docs.find(d => d.id === cle), page = ecran === 'page' && pages.get(cle);
+  const op = ecran === 'ligne' && ligne(decodeURIComponent(cle));
+  $('infobulle').hidden = true;
+  if (op) $('vue').replaceChildren(retour('/lignes', op.libelle), ...vues.detail(op));
+  else if (ecran === 'associer' && doc) { const z = h('div', { className: 'zone' }); $('vue').replaceChildren(retour('/doc/' + doc.id, 'Choisir la ligne'), z); vues.associer(z, doc); }
+  else if (ecran === 'lignes' || ecran === 'ligne') ecranCompte('/lignes', 'Lignes du compte', vues.lignes);
+  else if (ecran === 'tableau') ecranCompte('/tableau', 'Tableau de bord', vues.tableau);
+  else if (page) await ecranPage(page); else if (doc) ecranDocument(doc); else if (ecran === 'pc') ecranPC(); else if (ecran === 'corbeille') ecranCorbeille(); else ecranListe();
+  scrollTo(0, memeEcran || ['', undefined, 'lignes', 'tableau'].includes(ecran) ? positions.get(route) || 0 : 0);
 });
 addEventListener('hashchange', () => { if (pret) afficher(); });
 const retour = (vers, titre) => h('header', {}, h('button', { className: 'lien', onclick: () => aller(vers) }, '‹ Retour'), h('h1', {}, titre));
 
 // ---------- Prise de photo ----------
-let cible = null; // document à compléter, sinon nouveau document
-const prendre = doc => { cible = doc || null; $('photo').click(); };
-const importer = doc => { cible = doc || null; $('galerie').click(); };
+let cible = null, pourLigne = null; // document à compléter, sinon nouveau document, associé à cette ligne si elle est donnée
+const prendre = (doc, operation) => { cible = doc || null; pourLigne = operation || null; $('photo').click(); };
+const importer = doc => { cible = doc || null; pourLigne = null; $('galerie').click(); };
 const ajouter = tenter(async fichiers => {
   if (!fichiers.length) return;
   let doc = cible, derniere;
@@ -73,7 +86,7 @@ const ajouter = tenter(async fichiers => {
     const reglages = { coins: detecterCoins(pixels(reduire(c, 400))) || PLEIN, filtre: 'document', rotation: 0 };
     const p = await produire(original, reglages), pid = id();
     const cree = maintenant();
-    doc = doc ? { ...await db.un('documents', doc.id), pages: [...doc.pages, pid], ...contenuNeuf() } : { id: id(), nom: '', nomA: cree, cree, supprime: false, supprimeA: cree, pages: [pid], ...contenuNeuf() };
+    doc = doc ? { ...await db.un('documents', doc.id), pages: [...doc.pages, pid], ...contenuNeuf() } : { id: id(), nom: '', nomA: cree, cree, supprime: false, supprimeA: cree, pages: [pid], ...contenuNeuf(), ...(pourLigne ? { operation: pourLigne, operationA: cree } : {}) };
     // Enregistré avant tout réglage : une photo prise n'est jamais perdue.
     await db.ecrire(s => {
       s.documents.put(doc);
@@ -192,6 +205,7 @@ function ecranDocument(doc) {
   $('vue').replaceChildren(...[retour('/', nomDe(doc)),
     h('p', { className: 'aide' }, `${jour(doc.cree)} · ${taille(doc)}${doc.partage ? ` · envoyé le ${jour(doc.partage)}` : ''}`),
     h('label', {}, 'Nom du document', nom),
+    avecLignes() ? ligneDuDocument(doc) : null,
     doc.pages.length ? null : h('div', { className: 'fichier' }, miniature(doc, `Aperçu de ${nomDe(doc)}`), h('p', { className: 'aide' }, 'Fichier venu du PC. Partagez-le pour l’ouvrir en entier.')),
     h('ol', { className: 'pages' }, doc.pages.map((p, i) => h('li', {},
       h('button', { className: 'vignette', 'aria-label': `Régler la page ${i + 1}`, onclick: () => aller(`/page/${p}`) }, image(pages.get(p).vignette, { alt: `Page ${i + 1}` })),
@@ -204,6 +218,24 @@ function ecranDocument(doc) {
         }) }, 'Supprimer') : null)))),
     h('div', { className: 'ligne' }, doc.pages.length ? h('button', { onclick: () => prendre(doc) }, 'Ajouter une page') : null, h('button', { className: 'danger', onclick: tenter(() => supprimer([doc], '/')) }, 'Supprimer le document')),
     h('div', { className: 'barre' }, ...(doc.pages.length ? [boutonPartage([doc], 'jpg', 'En photos'), boutonPartage([doc], 'pdf', 'Partager en PDF', true)] : [boutonPartage([doc], 'pdf', 'Partager', true)]))].filter(Boolean));
+}
+
+function ligneDuDocument(doc) {
+  const o = ligne(doc.operation);
+  return h('div', { className: 'associee' }, h('p', {}, h('small', {}, 'Ligne du compte'), h('span', {}, o ? texteLigne(o) : 'Aucune ligne associée')),
+    h('div', { className: 'ligne' }, o ? h('button', { onclick: () => aller('/ligne/' + encodeURIComponent(o.id)) }, 'Voir la ligne') : null,
+      h('button', { onclick: () => aller('/associer/' + doc.id) }, o ? 'Changer' : 'Choisir la ligne'),
+      o ? h('button', { className: 'danger', onclick: tenter(async () => { await lier(doc.id, null); await afficher(); }) }, 'Dissocier') : null));
+}
+
+// ---------- Lignes du compte et tableau de bord ----------
+const vues = ecrans({ aller, afficher, dire, tenter, dialogue, prendre, nomDe, miniature, present });
+const onglets = actif => code || avecLignes() ? h('nav', { className: 'choix', 'aria-label': 'Écrans' }, [['/', 'Documents'], ['/lignes', 'Lignes'], ['/tableau', 'Tableau']].map(([r, t]) =>
+  h('button', { 'aria-current': r === actif ? 'page' : 'false', onclick: () => { if (r !== actif) aller(r); } }, t))) : null;
+function ecranCompte(chemin, titre, remplir) {
+  const zone = h('div', { className: 'zone' });
+  $('vue').replaceChildren(...[h('header', {}, h('h1', {}, titre)), onglets(chemin), ligneSynchro(), zone].filter(Boolean));
+  remplir(zone);
 }
 
 // ---------- Liste ----------
@@ -242,15 +274,20 @@ function ecranListe() {
   }
   $('vue').replaceChildren(...[
     h('header', {}, h('h1', {}, selection ? 'Choisir des documents' : 'Mes justificatifs'), docs.length ? h('button', { className: 'lien', onclick: () => { selection = selection ? null : new Set(visibles().filter(d => !d.partage).map(d => d.id)); ecranListe(); } }, selection ? 'Terminer' : 'Sélectionner') : null),
-    installer(), selection ? null : ligneSynchro(), docs.length ? filtres : null,
+    installer(), selection ? null : onglets('/'), selection ? null : ligneSynchro(), docs.length ? filtres : null,
     docs.length > 5 ? h('input', { type: 'search', placeholder: 'Rechercher un nom', 'aria-label': 'Rechercher', value: recherche, oninput: e => { recherche = e.target.value; liste(); } }) : null,
     zone, !selection && corbeille.length ? h('button', { className: 'lien', onclick: () => aller('/corbeille') }, `Corbeille (${corbeille.length})`) : null, barre].filter(Boolean));
   liste(); actions();
 }
 
 // ---------- Liaison avec le PC ----------
-let code = null, liaison = null, etat = null, occupe = false;
-const rafraichir = async () => { await charger(); const e = location.hash.slice(1); if (!e || e === '/' || e === '/corbeille') { if (!selection && document.activeElement?.type !== 'search') await afficher(); } };
+let liaison = null, etat = null, occupe = false;
+// Après un échange : ne pas effacer une saisie, un recadrage ou un partage en préparation.
+const rafraichir = async () => {
+  await charger();
+  const e = location.hash.slice(1), libre = !selection && !$('dialogue').open && !document.activeElement?.matches?.('input, textarea, select');
+  if (libre && (!e || /^\/($|corbeille|lignes|ligne\/|tableau)/.test(e))) await afficher();
+};
 function dit(e) { etat = e; occupe = ['recherche', 'transfert'].includes(e.phase); for (const p of document.querySelectorAll('.etat-pc')) p.textContent = phrase(e); for (const b of document.querySelectorAll('.b-synchro')) b.disabled = occupe; }
 async function relier() {
   await liaison?.quitter(); liaison = null; etat = null;
@@ -270,6 +307,7 @@ function ligneSynchro() {
 }
 async function associer(c) {
   if (!c) throw new Error('Code non reconnu. Vérifiez les 26 caractères affichés sur le PC.');
+  if (c !== code) await oublierLignes(db); // les lignes d'un autre PC ne doivent pas se mélanger
   await db.ecrire(s => s.reglages.put({ id: 'liaison', code: c }));
   await relier(); aller('/', true); lancer();
 }
@@ -289,8 +327,8 @@ function ecranPC() {
   $('vue').replaceChildren(...(code ? [retour('/', 'Mon PC'), texteEtat(), boutonSynchro(),
     h('p', { className: 'aide' }, 'Ouvrez le logiciel sur le PC et restez sur le même Wi-Fi. Les documents passent directement d’un appareil à l’autre.'),
     h('button', { className: 'danger', onclick: tenter(async () => {
-      if (!await confirmer('Ne plus relier ce téléphone ?', 'Les documents restent sur les deux appareils, mais ne se synchroniseront plus.', 'Ne plus relier')) return;
-      await db.ecrire(s => s.reglages.delete('liaison')); await relier(); aller('/', true);
+      if (!await confirmer('Ne plus relier ce téléphone ?', 'Les documents restent sur les deux appareils. Les lignes du compte sont retirées de ce téléphone, avec les modifications pas encore synchronisées.', 'Ne plus relier')) return;
+      await oublierLignes(db); await db.ecrire(s => s.reglages.delete('liaison')); await relier(); aller('/', true);
     }) }, 'Ne plus relier')]
     : [retour('/', 'Relier à mon PC'),
       h('p', {}, 'Sur le PC, ouvrez le logiciel et cliquez sur « Téléphone ». Un code carré s’affiche.'),

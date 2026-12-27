@@ -18,7 +18,9 @@ const texte = (v, max) => typeof v === 'string' && v.length <= max;
 const date = v => texte(v, 30) && /^\d{4}-\d\d-\d\dT[\d:.]+Z$/.test(v);
 export const ficheValide = f => !!f && typeof f === 'object' && texte(f.id, 60) && /^[\w-]+$/.test(f.id) && date(f.cree) && texte(f.nom, 300) && date(f.nomA)
   && typeof f.supprime === 'boolean' && date(f.supprimeA) && texte(f.contenu, 80) && date(f.contenuA) && texte(f.type, 100) && texte(f.fichier, 300)
-  && (f.empreinte === null || /^[0-9a-f]{64}$/.test(f.empreinte));
+  && (f.empreinte === null || /^[0-9a-f]{64}$/.test(f.empreinte))
+  // Ligne du compte associée : absente avec une version plus ancienne.
+  && (f.operation === undefined || ((f.operation === null || texte(f.operation, 200)) && (f.operationA === '' || date(f.operationA))));
 
 export const JOURS_CORBEILLE = 30;
 export const perime = f => f.supprime && Date.now() - Date.parse(f.supprimeA) > JOURS_CORBEILLE * 86400000;

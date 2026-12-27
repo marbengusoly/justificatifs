@@ -3,6 +3,7 @@
 // Sans serveur d'adresses (iceServers vide), les documents ne peuvent passer que par le réseau local.
 import { joinRoom } from './vendor/trystero/nostr/index.js';
 import { empreinte, ficheValide } from './fusion.js';
+import { livreValide } from './livre.js';
 
 // Mêmes adresses dans la règle connect-src des deux pages index.html.
 export const RELAIS = ['relay.angor.io', 'relay.dwadziesciajeden.pl', 'nostr.hifish.org', 'nostr.azzamo.net', 'nostr.sathoarder.com', 'relay.guggero.org'].map(r => 'wss://' + r);
@@ -21,7 +22,7 @@ export function lireCode(t) {
 export const codeLisible = c => c.match(/.{1,4}/g).join(' ');
 
 /* magasin : {
-     manifeste() -> fiches, integrer(fiches) -> [{ id, contenu }] à demander,
+     manifeste() -> fiches, livre() -> lignes et catégories, integrer(fiches, livre) -> [{ id, contenu }] à demander,
      fournir(id, contenu) -> { octets, vignette } ou null, recevoir(id, contenu, octets, vignette), fini(nombre), envoyes() }
    dire({ phase, … }) : recherche | connecte | seul | transfert | fini | erreur */
 export async function brancher(code, magasin, dire) {
@@ -38,11 +39,11 @@ export async function brancher(code, magasin, dire) {
 
   const verifier = m => {
     if (m?.v !== VERSION || !Array.isArray(m.fiches)) throw new Error('Les deux applications n’ont pas la même version. Fermez-les puis rouvrez-les.');
-    return m.fiches.filter(ficheValide);
+    return { fiches: m.fiches.filter(ficheValide), livre: livreValide(m.livre) };
   };
-  const message = async () => ({ v: VERSION, fiches: await magasin.manifeste() });
-  async function tirer(fiches, pair) {
-    const besoin = await magasin.integrer(fiches);
+  const message = async () => ({ v: VERSION, fiches: await magasin.manifeste(), livre: await magasin.livre() });
+  async function tirer({ fiches, livre }, pair) {
+    const besoin = await magasin.integrer(fiches, livre);
     let recus = 0, i = 0;
     for (const b of besoin) {
       i++;
@@ -63,8 +64,8 @@ export async function brancher(code, magasin, dire) {
   // Une demande de l'autre appareil : répondre, puis récupérer ce qui manque ici.
   etat.onRequest(async (m, { peerId }) => {
     if (!active) envoyes = 0;
-    const fiches = verifier(m), reponse = await message();
-    const t = tirer(fiches, peerId);
+    const leur = verifier(m), reponse = await message();
+    const t = tirer(leur, peerId);
     t.then(n => { if (!active) dire({ phase: 'fini', recus: n, envoyes: 0 }); }, e => { if (!active) dire({ phase: 'erreur', message: traduire(e) }); });
     tirages.set(peerId, t);
     return reponse;

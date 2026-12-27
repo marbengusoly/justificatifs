@@ -1,10 +1,11 @@
 // Stockage propre à l'application : ces images n'apparaissent pas dans la galerie du téléphone.
 // documents : champs de la fiche (fusion.js) + { pages: [id], contenuLocal, vignette, partage }
+// operations, releves, reglages (catégories) : copie des lignes du PC, voir livre.js
 // pages : réglages + vignette ; images : { id, original, jpeg } pour une page, { id, octets } pour un fichier venu du PC
 let base;
-const MAGASINS = ['documents', 'pages', 'images', 'reglages'];
+const MAGASINS = ['documents', 'pages', 'images', 'reglages', 'operations', 'releves'];
 export const ouvrir = (nom = 'compta-scanner') => new Promise((ok, ko) => {
-  const r = indexedDB.open(nom, 2);
+  const r = indexedDB.open(nom, 3);
   r.onupgradeneeded = () => MAGASINS.filter(m => !r.result.objectStoreNames.contains(m)).forEach(m => r.result.createObjectStore(m, { keyPath: 'id' }));
   r.onsuccess = () => { base = r.result; base.onversionchange = () => base.close(); ok(); };
   r.onerror = () => ko(r.error);

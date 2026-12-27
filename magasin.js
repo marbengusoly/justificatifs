@@ -2,6 +2,7 @@
 import * as db from './db.js';
 import { creerPDF } from './pdf.js';
 import { fusionner, maintenant, perime, empreinte } from './fusion.js';
+import { exporter, integrerLivre } from './livre.js';
 
 const jour = d => { const t = new Date(d), n = x => String(x).padStart(2, '0'); return `${t.getFullYear()}-${n(t.getMonth() + 1)}-${n(t.getDate())}_${n(t.getHours())}h${n(t.getMinutes())}`; };
 export const nomFichier = d => `${jour(d.cree)}_${d.nom.normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^A-Za-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 50) || 'justificatif'}_${d.id.slice(0, 4)}`;
@@ -35,17 +36,25 @@ export const magasin = change => ({
       const e = await empreinte(await contenuDe(d));
       await db.modifier(d.id, a => a.contenu === d.contenu ? { ...a, empreinte: e } : null);
     }
-    return (await db.tout('documents')).map(({ id, cree, nom, nomA, supprime, supprimeA, contenu, contenuA, type, fichier, empreinte: e }) =>
-      ({ id, cree, nom, nomA, supprime, supprimeA, contenu, contenuA, type, fichier: type === 'application/pdf' && fichier === 'scan.pdf' ? nomFichier({ id, cree, nom }) + '.pdf' : fichier, empreinte: e }));
+    return (await db.tout('documents')).map(({ id, cree, nom, nomA, supprime, supprimeA, contenu, contenuA, type, fichier, empreinte: e, operation = null, operationA = '' }) =>
+      ({ id, cree, operation, operationA, nom, nomA, supprime, supprimeA, contenu, contenuA, type, fichier: type === 'application/pdf' && fichier === 'scan.pdf' ? nomFichier({ id, cree, nom }) + '.pdf' : fichier, empreinte: e }));
   },
-  async integrer(fiches) {
+  livre: () => exporter(db, false),
+  async integrer(fiches, livre = null) {
     const besoin = [];
     await db.ecrire(s => {
+      integrerLivre(s, livre, true, () => {});
       s.documents.getAll().onsuccess = e => {
         const ici = new Map(e.target.result.map(d => [d.id, d])), connus = new Set(e.target.result.filter(d => !d.supprime && d.empreinte).map(d => d.empreinte));
         for (const f of fiches) {
           let d = ici.get(f.id);
-          if (d) { const n = fusionner(d, f); if (n) { d = n; s.documents.put(d); } }
+          if (d) {
+            let n = fusionner(d, f);
+            // La ligne associée : le choix le plus récent ; à date égale, le PC, qui associe tout seul.
+            const a = d.operationA ?? '';
+            if (f.operation !== undefined && (f.operationA > a || (livre?.complet && f.operationA === a && f.operation !== (d.operation ?? null)))) n = { ...(n || d), operation: f.operation, operationA: f.operationA };
+            if (n) { d = n; s.documents.put(d); }
+          }
           // Le même fichier, déjà déposé à la main sur le PC : le PC reprend notre identifiant.
           else if (f.supprime || connus.has(f.empreinte)) continue;
           else { d = { ...f, pages: [], vignette: null, contenuLocal: null, partage: maintenant() }; s.documents.put(d); }

@@ -1,4 +1,4 @@
-:root{--encre:#17252b;--gris:#5a6a70;--trait:#d9e0e1;--fond:#f4f6f5;--accent:#0b5c55;--pale:#e2f0ed;--alerte:#9a3b12;color-scheme:light}
+:root{--encre:#17252b;--gris:#5a6a70;--trait:#d9e0e1;--fond:#f4f6f5;--accent:#0b5c55;--pale:#e2f0ed;--alerte:#9a3b12;--alerte-pale:#fcece3;--carte:#fff;color-scheme:light}
 *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
 [hidden]{display:none!important}
 body{margin:0;font:17px/1.4 system-ui,-apple-system,"Segoe UI",sans-serif;color:var(--encre);background:var(--fond)}
@@ -12,6 +12,7 @@ button{min-height:48px;padding:10px 16px;border:1px solid var(--trait);border-ra
 button:disabled{opacity:.5}
 .principal{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600}
 .danger{color:var(--alerte)}
+.alerte{color:var(--alerte)}.entree{color:var(--accent)}
 .lien{border:0;background:none;color:var(--accent);padding:10px 0;font-weight:600;flex:none}
 :focus-visible{outline:3px solid #2b8f86;outline-offset:2px}
 .aide,.rien{color:var(--gris)}.rien{padding:48px 16px;text-align:center}
@@ -57,3 +58,33 @@ dialog::backdrop{background:#17252b80}
 #attente{position:fixed;inset:0;z-index:8;display:grid;place-items:center;background:#f4f6f5e6;font-size:20px;font-weight:600}
 #message{position:fixed;z-index:9;left:16px;right:16px;bottom:calc(96px + env(safe-area-inset-bottom));margin:auto;width:fit-content;background:var(--encre);color:#fff;border-radius:10px;padding:12px 16px}
 #message:empty{display:none}
+.choix [aria-current=page]{background:var(--accent);border-color:var(--accent);color:#fff;font-weight:600;position:relative}
+.zone{display:grid;grid-template-columns:minmax(0,1fr);gap:16px}
+.menus{display:grid;grid-template-columns:1fr 1fr;gap:8px}.menus input,.menus select:nth-child(3){grid-column:1/-1}
+select{font:inherit;color:inherit;width:100%;min-width:0;min-height:48px;padding:10px 12px;border:1px solid #89989c;border-radius:10px;background:#fff;text-overflow:ellipsis}
+.a-classer{background:var(--alerte-pale);color:var(--alerte)}
+.bilan{display:grid;gap:8px}.bilan strong{font-size:20px}
+progress{width:100%;height:8px;appearance:none;-webkit-appearance:none;border:0;border-radius:4px;overflow:hidden;background:var(--trait)}
+progress::-webkit-progress-bar{background:var(--trait)}progress::-webkit-progress-value{background:var(--accent)}progress::-moz-progress-bar{background:var(--accent)}
+.puces{display:flex;gap:8px;overflow-x:auto;margin:0 -16px;padding:2px 16px}
+.puces button{flex:none;padding:8px 14px}
+.puces [aria-pressed=true]{background:var(--pale);border-color:var(--accent);font-weight:600}
+.operations{background:#fff;border:1px solid var(--trait);border-radius:10px;overflow:hidden}
+.operations li+li{border-top:1px solid var(--trait)}
+.operation{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center;width:100%;min-height:68px;border:0;border-radius:0;text-align:left}
+.operation .nom,.operation small{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.somme{font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap;text-align:right}
+.statut{justify-self:end;padding:2px 8px;border-radius:6px;font-size:14px;background:#eceff0;color:var(--gris);white-space:nowrap}
+.statut.manquant{background:var(--alerte-pale);color:var(--alerte)}.statut.justifie{background:var(--pale);color:var(--accent)}
+.montant{font-size:30px;font-weight:600;font-variant-numeric:tabular-nums}
+.details{color:var(--gris);font-size:15px;overflow-wrap:anywhere}
+textarea{font:inherit;color:inherit;width:100%;min-height:88px}
+.case{grid-auto-flow:column}
+.associee{display:grid;gap:10px;background:#fff;border:1px solid var(--trait);border-radius:10px;padding:14px;overflow-wrap:anywhere}.associee p{display:grid}
+.document .lien{justify-self:start;min-height:40px;padding:6px 0}
+dialog{max-height:86vh;overflow:auto}
+.corps{display:grid;grid-template-columns:minmax(0,1fr);gap:16px;margin-top:12px}
+.zone .filtres,.zone .carte,.zone .tuiles,.zone .selection,.zone .bandeau{margin-bottom:0}
+.zone .carte h2{margin-top:0;color:inherit}
+.zone .deux{gap:16px}
+#message button{min-height:40px;margin-left:12px;background:none;color:#fff;border-color:#ffffff80}
